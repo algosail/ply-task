@@ -1,0 +1,8 @@
+'' Cold, cancellable asynchronous tasks.
+
+"Core" (
+  Task, Cancel, Promise,
+  fork, cancel, never, promise, thenRight,
+  fromEffect, race, parallel, bracket
+) @
+"Sleep" @

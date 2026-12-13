@@ -1,0 +1,832 @@
+'' Core cold cancellable Task type, Monad instances, Promise interop, and concurrency combinators (fromEffect, race, parallel, bracket).
+
+(
+  Task, Cancel, Promise,
+  fork, cancel, never, promise, thenRight, makeTask,
+  fromEffect, race, parallel, bracket
+) @
+
+"@plylang/prelude" (
+  Functor, Apply, Applicative, Chain, Monad,
+  add, dec, equal, not, map, ap, of, chain, fold, size, isEmpty, append
+) ~
+"@plylang/maybe" ( Maybe, Just, Nothing, maybe_, fromJust ) ~
+"@plylang/either" ( Either, Left, Right ) ~
+"@plylang/effect" ( Effect, perform ) ~
+"@plylang/refs" ( Ref, new, read, write, modify, modify_, modifyWith ) ~
+
+'' A cold computation of one value. Building it starts nothing.
+.Task ( a.
+  Done a
+  | Never
+  | Launch ( Scope ( Reply a ) -- )
+) ;
+
+.Reply ( a. ( a -- ( Effect Unit ) ) ) -
+
+'' The cancellation handle for one forked Task.
+.Cancel ( Cancel ( Effect Unit ) ) ==
+
+.Scope ( Scope .cancelled ( Ref Bool ) .teardown ( Ref Cancel ) ) ;
+
+'' An opaque host JavaScript Promise.
+.Promise ( a. ) *
+
+.Handle () *
+
+.subscribe ( ( -- ( Promise a ) ) ( a -- ( Effect Unit ) ) ( Str -- ( Effect Unit ) ) -- Handle ) **
+.unsubscribe ( Handle -- ) **
+
+.noopCancel ( -- Cancel ) [ [ unit ] Effect Cancel ] ::
+
+'' Returns the cancellation Effect. Safe to perform more than once.
+.cancel ( Cancel -- ( Effect Unit ) ) [ Cancel>> ] ::
+"cancel idempotent" < unit > [
+  7n of
+  [ drop [ unit ] Effect ]
+  fork perform
+  dup cancel perform drop
+  cancel perform
+] ??
+
+.newScope ( -- Scope ) [ false new noopCancel new Scope ] ::
+
+.isCancelled ( Scope -- Bool ) [ cancelled>> read ] ::
+
+.cancelScope ( Scope -- Unit ) [
+  dup cancelled>> true write
+  teardown>> read cancel perform
+] ::
+
+.scopeCancel ( Scope -- Cancel ) [ [ cancelScope ] cons Effect Cancel ] ::
+
+.runCancelNow ( Cancel Scope -- ) [ drop cancel perform drop ] ::
+
+.storeCancel ( Cancel Scope -- ) [ teardown>> swap write ] ::
+
+.registerCancel ( Scope Cancel -- ) [
+  swap dup isCancelled
+  [ runCancelNow ] [ storeCancel ] if
+] ::
+
+.sendValue ( Scope a ( Reply a ) -- ) [
+  rot drop call perform drop
+] ::
+
+.ignoreValue ( Scope a ( Reply a ) -- ) [ drop2 drop ] ::
+
+.deliver ( Scope a ( Reply a ) -- ) [
+  pick isCancelled [ ignoreValue ] [ sendValue ] if
+] ::
+
+.drive ( ( Reply a ) ( Task a ) Scope -- Scope ) [
+  _ Done _ -> [ Done>> ] dip dup [ unrot swap deliver ] dip,
+  _ Never _ -> [ drop2 ] dip,
+  _ Launch _ -> [ Launch>> ] dip dup [ unrot call ] dip
+] ::
+
+.start ( ( Task a ) ( Reply a ) -- Cancel ) [
+  newScope swapd drive scopeCancel
+] ::
+
+'' Returns an Effect that starts the Task and delivers its result to the callback.
+.fork ( ( Task a ) ( a -- ( Effect Unit ) ) -- ( Effect Cancel ) ) [
+  [ start ] cons cons Effect
+] ::
+
+'' A Task that never delivers a value.
+.never ( -- ( Task a ) ) [ Never ] ::
+
+.mapReply ( a ( a -- b ) ( Reply b ) -- ( Effect Unit ) ) [
+  [ call ] dip call
+] ::
+
+.relay ( Scope ( Reply b ) ( Task a ) ( a -- b ) -- ) [
+  rot [ mapReply ] cons cons
+  swap rot drive drop
+] ::
+
+.runNext ( a ( a -- ( Task b ) ) Scope ( Reply b ) -- ) [
+  [ call ] dip2 unrot drive drop
+] ::
+
+.skipNext ( a ( a -- ( Task b ) ) Scope ( Reply b ) -- ) [ drop2 drop2 ] ::
+
+.continueWith ( a ( a -- ( Task b ) ) Scope ( Reply b ) -- ( Effect Unit ) ) [
+  over isCancelled [ skipNext ] [ runNext ] if
+  [ unit ] Effect
+] ::
+
+.follow ( Scope ( Reply b ) ( Task a ) ( a -- ( Task b ) ) -- ) [
+  [ dup ] dip3
+  swap2
+  [ continueWith ] cons cons cons
+  swap rot drive drop
+] ::
+
+.applyValue ( a ( Task ( a -- b ) ) -- ( Task b ) ) [
+  swap [ swap call ] cons map
+] ::
+
+( Functor Task ) [
+  .map [ [ relay ] cons cons Launch ]
+] #
+
+( Apply Task ) [
+  .ap [ [ applyValue ] cons chain ]
+] #
+
+( Applicative Task ) [
+  .of [ Done ]
+] #
+
+( Chain Task ) [
+  .chain [ [ follow ] cons cons Launch ]
+] #
+
+( Monad Task ) #
+
+.guardReply ( a Scope ( Reply a ) -- ( Effect Unit ) ) [
+  over isCancelled
+  [ drop2 drop [ unit ] Effect ]
+  [ nip call ] if
+] ::
+
+.launchAsync ( Scope ( Reply a ) ( ( Reply a ) -- ( Effect Unit ) ) -- ) [
+  [ dup ] dip2
+  [ [ guardReply ] cons cons ] dip
+  call Cancel registerCancel
+] ::
+
+'' Creates a cold Task from a starter callback returning a cancellation Effect.
+.makeTask ( ( ( a -- ( Effect Unit ) ) -- ( Effect Unit ) ) -- ( Task a ) ) [
+  [ launchAsync ] cons Launch
+] ::
+
+.onResolve ( a ( ( Either Str a ) -- ( Effect Unit ) ) -- ( Effect Unit ) ) [
+  [ Right ] dip call
+] ::
+
+.onReject ( Str ( ( Either Str a ) -- ( Effect Unit ) ) -- ( Effect Unit ) ) [
+  [ Left ] dip call
+] ::
+
+.cancelHandle ( Handle -- ( Effect Unit ) ) [
+  [ unsubscribe unit ] cons Effect
+] ::
+
+.startPromise ( ( ( Either Str a ) -- ( Effect Unit ) ) ( -- ( Promise a ) ) -- ( Effect Unit ) ) [
+  swap
+  [ [ onResolve ] cons ] [ [ onReject ] cons ] bi
+  subscribe cancelHandle
+] ::
+
+'' Wraps a lazy host Promise factory as a Task. Rejections arrive as Left.
+.promise ( ( -- ( Promise a ) ) -- ( Task ( Either Str a ) ) ) [
+  [ startPromise ] cons makeTask
+] ::
+
+.routeRight ( ( Either Str a ) ( a -- ( Task ( Either Str b ) ) ) -- ( Task ( Either Str b ) ) ) [
+  Left _ -> drop Left>> Left of,
+  Right _ -> [ Right>> ] dip call
+] ::
+
+'' Runs the next step only when the previous Task delivered Right.
+.thenRight ( ( Task ( Either Str a ) ) ( a -- ( Task ( Either Str b ) ) ) -- ( Task ( Either Str b ) ) ) [
+  [ routeRight ] cons chain
+] ::
+
+' --------------------------------------------------------------------------------------------------
+' Combinators
+
+.CancelSlot ( Pending | Killed | Active Cancel ) ;
+
+.newSlot ( -- ( Ref CancelSlot ) ) [ Pending new ] ::
+
+.takeKillSlot ( CancelSlot -- CancelSlot ( Maybe Cancel ) ) [
+  Active -> Active>> Just Killed swap,
+  _ -> drop Killed Nothing
+] ::
+
+.killSlot ( ( Ref CancelSlot ) -- ) [
+  [ takeKillSlot ] modifyWith
+  [ cancel perform ] [ unit ] maybe_ drop
+] ::
+
+.storeSlot ( CancelSlot Cancel -- CancelSlot ( Maybe Cancel ) ) [
+  Killed _ -> nip Killed swap Just,
+  _ _ -> nip Active Nothing
+] ::
+
+.setSlot ( ( Ref CancelSlot ) Cancel -- ) [
+  [ storeSlot ] cons modifyWith
+  [ cancel perform ] [ unit ] maybe_ drop
+] ::
+
+.claimOnce ( ( Ref Bool ) -- Bool ) [
+  [ true swap ] modifyWith not
+] ::
+
+.runEffect ( ( Reply a ) ( Effect a ) -- ( Effect Unit ) ) [
+  perform swap call perform drop
+  [ unit ] Effect
+] ::
+
+'' Lifts an Effect into a cold Task. The Effect runs when the Task is forked.
+.fromEffect ( ( Effect a ) -- ( Task a ) ) [
+  [ runEffect ] cons makeTask
+] ::
+
+.RaceWin ( a.
+  RaceWin
+    .settled ( Ref Bool )
+    .loser ( Ref CancelSlot )
+    .onWin ( Reply a )
+) ;
+
+.RaceRun ( a.
+  RaceRun
+    .rSettled ( Ref Bool )
+    .rSlotA ( Ref CancelSlot )
+    .rSlotB ( Ref CancelSlot )
+    .rReply ( Reply a )
+) ;
+
+.deliverWin ( a ( RaceWin a ) -- Unit ) [
+  dup settled>> claimOnce
+  [ dup loser>> killSlot onWin>> call perform ]
+  [ drop2 unit ]
+  if
+] ::
+
+.raceReply ( a ( RaceWin a ) -- ( Effect Unit ) ) [
+  [ deliverWin ] cons cons Effect
+] ::
+
+.forkRacer ( ( Task a ) ( Ref CancelSlot ) ( RaceWin a ) -- ) [
+  [ raceReply ] cons
+  swapd fork perform
+  setSlot
+] ::
+
+.raceWinA ( ( RaceRun a ) -- ( RaceWin a ) ) [
+  dup rSettled>>
+  over rSlotB>>
+  rot rReply>>
+  RaceWin
+] ::
+
+.raceWinB ( ( RaceRun a ) -- ( RaceWin a ) ) [
+  dup rSettled>>
+  over rSlotA>>
+  rot rReply>>
+  RaceWin
+] ::
+
+.cancelRace ( ( Ref Bool ) ( Ref CancelSlot ) ( Ref CancelSlot ) -- Unit ) [
+  rot true write
+  swap killSlot killSlot
+  unit
+] ::
+
+.raceCancelEffect ( ( RaceRun a ) -- ( Effect Unit ) ) [
+  dup rSettled>>
+  over rSlotA>>
+  rot rSlotB>>
+  [ cancelRace ] cons cons cons Effect
+] ::
+
+.forkFirst ( ( Task a ) ( RaceRun a ) -- ( RaceRun a ) ) [
+  dup [ dup rSlotA>> swap raceWinA forkRacer ] dip
+] ::
+
+.forkSecond ( ( Task a ) ( RaceRun a ) -- ( RaceRun a ) ) [
+  dup rSettled>> read
+  [ nip ]
+  [ dup [ dup rSlotB>> swap raceWinB forkRacer ] dip ]
+  if
+] ::
+
+.startRace ( ( Reply a ) ( Task a ) ( Task a ) -- ( Effect Unit ) ) [
+  rot [ false new newSlot newSlot ] dip RaceRun
+  swapd forkFirst
+  forkSecond
+  raceCancelEffect
+] ::
+
+'' Forks both Tasks concurrently; delivers the first result and cancels the other.
+.race ( ( Task a ) ( Task a ) -- ( Task a ) ) [
+  [ startRace ] cons cons makeTask
+] ::
+
+.ParItem ( a.
+  ParItem
+    .pTask ( Task a )
+    .pSlot ( Ref ( Maybe a ) )
+) ;
+
+.ParRun ( a.
+  ParRun
+    .pItems ( Array ( ParItem a ) )
+    .pRemaining ( Ref Num )
+    .pCancelled ( Ref Bool )
+    .pCancels ( Ref ( Array Cancel ) )
+    .pReply ( Reply ( Array a ) )
+) ;
+
+.collectResults ( ( Array ( ParItem a ) ) -- ( Array a ) ) [
+  [ pSlot>> read fromJust ] map
+] ::
+
+.deliverPar ( ( ParRun a ) -- ) [
+  dup pItems>> collectResults
+  swap pReply>> call perform drop
+] ::
+
+.fillSlot ( ( Maybe a ) a -- ( Maybe a ) Bool ) [
+  Nothing _ -> nip Just true,
+  _ _ -> drop false
+] ::
+
+.recordSlot ( a ( Ref ( Maybe a ) ) -- Bool ) [
+  swap [ fillSlot ] cons modifyWith
+] ::
+
+.onParItem ( a ( Ref ( Maybe a ) ) ( ParRun a ) -- Unit ) [
+  dup pCancelled>> read
+  [ drop2 drop unit ]
+  [ [ recordSlot ] dip swap
+    [ dup pRemaining>> [ dec ] modify 0 equal
+      [ deliverPar unit ]
+      [ drop unit ]
+      if ]
+    [ drop unit ]
+    if ]
+  if
+] ::
+
+.parReply ( a ( Ref ( Maybe a ) ) ( ParRun a ) -- ( Effect Unit ) ) [
+  [ onParItem ] cons cons cons Effect
+] ::
+
+.storeParCancel ( ( ParRun a ) Cancel -- ( ParRun a ) ) [
+  over pCancelled>> read
+  [ cancel perform drop ]
+  [ over pCancels>> swap [ append ] cons modify_ ]
+  if
+] ::
+
+.forkParItem ( ( ParRun a ) ( ParItem a ) -- ( ParRun a ) ) [
+  over pCancelled>> read
+  [ drop ]
+  [ dup pTask>> swap pSlot>>
+    pick [ parReply ] cons cons
+    fork perform
+    storeParCancel ]
+  if
+] ::
+
+.cancelAll ( ( Array Cancel ) -- ) [
+  unit [ nip cancel perform ] fold drop
+] ::
+
+.cancelPar ( ( Ref Bool ) ( Ref ( Array Cancel ) ) -- Unit ) [
+  swap claimOnce
+  [ read cancelAll unit ]
+  [ drop unit ]
+  if
+] ::
+
+.makeParRun ( ( Reply ( Array a ) ) ( Array ( Task a ) ) -- ( ParRun a ) ) [
+  swap
+  [ [ Nothing new ParItem ] map dup size new false new <> new ] dip
+  ParRun
+] ::
+
+.startParallel ( ( Reply ( Array a ) ) ( Array ( Task a ) ) -- ( Effect Unit ) ) [
+  makeParRun
+  dup pItems>> swap [ forkParItem ] fold
+  dup pCancelled>> swap pCancels>>
+  [ cancelPar ] cons cons Effect
+] ::
+
+'' Forks all Tasks concurrently and delivers their results in original index order.
+.parallel ( ( Array ( Task a ) ) -- ( Task ( Array a ) ) ) [
+  dup isEmpty
+  [ drop <> of ]
+  [ [ startParallel ] cons makeTask ]
+  if
+] ::
+
+.BracketPhase ( a.
+  Acquiring
+  | Using a
+  | Finished
+) ;
+
+.BracketRun ( a b.
+  BracketRun
+    .bPhase ( Ref ( BracketPhase a ) )
+    .bAcqSlot ( Ref CancelSlot )
+    .bUseSlot ( Ref CancelSlot )
+    .bRelease ( a -- ( Effect Unit ) )
+    .bUse ( a -- ( Task b ) )
+    .bReply ( Reply b )
+) ;
+
+.finishPhase ( ( BracketPhase a ) -- ( BracketPhase a ) ( Maybe a ) ) [
+  Using -> Using>> Just Finished swap,
+  _ -> drop Finished Nothing
+] ::
+
+.enterUsing ( ( BracketPhase a ) a -- ( BracketPhase a ) Bool ) [
+  Acquiring _ -> nip Using true,
+  _ _ -> drop false
+] ::
+
+.runRelease ( a ( a -- ( Effect Unit ) ) -- ) [
+  call perform drop
+] ::
+
+.finishUse ( b ( BracketRun a b ) ( Maybe a ) -- Unit ) [
+  _ _ Just ->
+    Just>> over bRelease>> runRelease
+    bReply>> call perform,
+  _ _ _ -> drop2 drop unit
+] ::
+
+.onUsed ( b ( BracketRun a b ) -- Unit ) [
+  dup bPhase>> [ finishPhase ] modifyWith
+  finishUse
+] ::
+
+.useReply ( b ( BracketRun a b ) -- ( Effect Unit ) ) [
+  [ onUsed ] cons cons Effect
+] ::
+
+.startUse ( a ( BracketRun a b ) -- Unit ) [
+  dup [ bUse>> call ] dip
+  dup [ useReply ] cons
+  swapd fork perform
+  [ bUseSlot>> ] dip setSlot
+  unit
+] ::
+
+.onAcquired ( a ( BracketRun a b ) -- Unit ) [
+  dup2 bPhase>> swap [ enterUsing ] cons modifyWith
+  [ startUse ]
+  [ bRelease>> runRelease unit ]
+  if
+] ::
+
+.acqReply ( a ( BracketRun a b ) -- ( Effect Unit ) ) [
+  [ onAcquired ] cons cons Effect
+] ::
+
+.releaseMaybe ( ( BracketRun a b ) ( Maybe a ) -- Unit ) [
+  _ Just -> Just>> swap bRelease>> runRelease unit,
+  _ _ -> drop2 unit
+] ::
+
+.cancelBracket ( ( BracketRun a b ) -- Unit ) [
+  dup bPhase>> [ finishPhase ] modifyWith
+  over bAcqSlot>> killSlot
+  over bUseSlot>> killSlot
+  releaseMaybe
+] ::
+
+.startBracket ( ( Reply b ) ( Task a ) ( a -- ( Effect Unit ) ) ( a -- ( Task b ) ) -- ( Effect Unit ) ) [
+  [ rot ] dip swap
+  [ Acquiring new newSlot newSlot ] dip3
+  BracketRun
+  dup [ acqReply ] cons
+  swapd fork perform
+  over bAcqSlot>> swap setSlot
+  [ cancelBracket ] cons Effect
+] ::
+
+'' Acquires a resource, runs a Task with it, and guarantees release runs once
+'' on completion or cancellation.
+.bracket ( ( Task a ) ( a -- ( Effect Unit ) ) ( a -- ( Task b ) ) -- ( Task b ) ) [
+  [ startBracket ] cons cons cons makeTask
+] ::
+
+' --------------------------------------------------------------------------------------------------
+
+.tick ( Int ( Ref Int ) -- ( Task Int ) ) [
+  nip
+  [ 1n add ] modify
+  of
+] ::
+
+.count ( ( Ref Int ) -- ( Task Int ) ) [
+  [ tick ] cons
+  0n of
+  swap
+  chain
+] ::
+
+.recordInt ( Int ( Ref ( Maybe Int ) ) -- ( Effect Unit ) ) [
+  swap Just
+  [ write unit ] cons cons
+  Effect
+] ::
+
+.runCount ( ( Ref Int ) ( Task Int ) -- ( Ref Int ) ) [
+  [ drop [ unit ] Effect ]
+  fork perform drop
+] ::
+
+.recordEither ( ( Either Str Int ) ( Ref ( Maybe ( Either Str Int ) ) ) -- ( Effect Unit ) ) [
+  swap Just
+  [ write unit ] cons cons
+  Effect
+] ::
+
+.countStep ( a ( Ref Int ) -- ( Task ( Either Str Int ) ) ) [
+  nip
+  [ 1n add ] modify
+  Right of
+] ::
+
+.oneRight ( a -- ( Task ( Either Str Int ) ) ) [
+  drop 1n Right of
+] ::
+
+.badStep ( Int -- ( Task ( Either Str Int ) ) ) [
+  drop "bad" Left of
+] ::
+
+"cold" < 0n > [
+  0n new
+  dup count drop
+  dup count [ drop [ unit ] Effect ] fork drop
+  read
+] ?
+
+"twice" < 2n > [
+  0n new
+  dup count runCount
+  dup count runCount
+  read
+] ?
+
+"mapped" < 3n Just > [
+  Nothing new
+  2n of [ 1n add ] map
+  over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"chained" < 0n > [
+  0n new
+  dup 1n of swap
+  [ swap drop count ] cons chain drop
+  read
+] ?
+
+"chainedRun" < 1n Just > [
+  Nothing new
+  0n new
+  dup 1n of swap
+  [ swap drop count ] cons chain
+  nip
+  over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"applied" < 7n Just > [
+  Nothing new
+  3n of [ 4n add ] of ap
+  over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"silent" < Nothing > [
+  Nothing new
+  never over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"coldTried" < 0n > [
+  0n new
+  dup 1n Right of
+  swap [ countStep ] cons
+  thenRight drop
+  read
+] ?
+
+"keptLeft" < 0n > [
+  0n new
+  dup "no" Left of
+  swap [ countStep ] cons
+  thenRight
+  [ drop [ unit ] Effect ]
+  fork perform drop
+  read
+] ?
+
+"stillLeft" < "no" Left Just > [
+  Nothing new
+  "no" Left of
+  [ oneRight ] thenRight
+  over [ recordEither ] cons
+  fork perform drop
+  read
+] ?
+
+"ranTried" < 1n > [
+  0n new
+  dup 1n Right of
+  swap [ countStep ] cons
+  thenRight
+  [ drop [ unit ] Effect ]
+  fork perform drop
+  read
+] ?
+
+"stepLeft" < "bad" Left Just > [
+  Nothing new
+  1n Right of
+  [ badStep ] thenRight
+  over [ recordEither ] cons
+  fork perform drop
+  read
+] ?
+
+.bumpEffect ( ( Ref Int ) -- ( Effect Int ) ) [
+  [ [ 1n add ] modify ] cons Effect
+] ::
+
+.recordArray ( ( Array Int ) ( Ref ( Maybe ( Array Int ) ) ) -- ( Effect Unit ) ) [
+  swap Just
+  [ write unit ] cons cons
+  Effect
+] ::
+
+.bumpRelease ( Int ( Ref Int ) -- ( Effect Unit ) ) [
+  nip [ [ 1n add ] modify_ unit ] cons Effect
+] ::
+
+.pushLog ( Str ( Ref ( Array Str ) ) -- ( Effect Unit ) ) [
+  swap [ [ append ] cons modify_ unit ] cons cons Effect
+] ::
+
+"fromEffect cold" < 0n > [
+  0n new
+  dup bumpEffect fromEffect drop
+  read
+] ?
+
+"fromEffect runs on fork" < 1n Just > [
+  Nothing new
+  0n new bumpEffect fromEffect
+  over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"fromEffect runs twice" < 2n > [
+  0n new
+  dup bumpEffect fromEffect
+  dup [ drop [ unit ] Effect ] fork perform drop
+  [ drop [ unit ] Effect ] fork perform drop
+  read
+] ?
+
+"race first wins sync" < 1n Just > [
+  Nothing new
+  1n of 2n of race
+  over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"race first wins skips second" < 0n > [
+  0n new
+  1n of over bumpEffect fromEffect race
+  [ drop [ unit ] Effect ] fork perform drop
+  read
+] ?
+
+"race second wins over never" < 2n Just > [
+  Nothing new
+  never 2n of race
+  over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"race first wins over never" < 1n Just > [
+  Nothing new
+  1n of never race
+  over [ recordInt ] cons
+  fork perform drop
+  read
+] ?
+
+"race cancel both never" < Nothing > [
+  Nothing new
+  never never race
+  over [ recordInt ] cons
+  fork perform
+  dup cancel perform drop
+  cancel perform drop
+  read
+] ?
+
+"parallel empty" < <> Just > [
+  Nothing new
+  <> parallel
+  over [ recordArray ] cons
+  fork perform drop
+  read
+] ?
+
+"parallel preserves order" < < 1n 2n 3n > Just > [
+  Nothing new
+  < 1n of 2n of 3n of > parallel
+  over [ recordArray ] cons
+  fork perform drop
+  read
+] ?
+
+"parallel cold" < 0n > [
+  0n new
+  dup bumpEffect fromEffect
+  <> swap append parallel drop
+  read
+] ?
+
+"parallel cancel pending" < Nothing > [
+  Nothing new
+  < 1n of never > parallel
+  over [ recordArray ] cons
+  fork perform
+  dup cancel perform drop
+  cancel perform drop
+  read
+] ?
+
+"bracket cold" < 0n > [
+  0n new
+  dup bumpEffect fromEffect
+  over [ bumpRelease ] cons
+  [ 10n add of ]
+  bracket drop
+  read
+] ?
+
+"bracket delivers and releases once" < 11n Just > [
+  Nothing new
+  0n new
+  1n of
+  over [ bumpRelease ] cons
+  [ 10n add of ]
+  bracket
+  nip
+  over [ recordInt ] cons
+  fork perform
+  dup cancel perform drop
+  cancel perform drop
+  read
+] ?
+
+"bracket release count on complete" < 1n > [
+  0n new
+  1n of
+  over [ bumpRelease ] cons
+  [ 10n add of ]
+  bracket
+  [ drop [ unit ] Effect ] fork perform
+  dup cancel perform drop
+  cancel perform drop
+  read
+] ?
+
+"bracket release runs on cancel once" < 1n > [
+  0n new
+  1n of
+  over [ bumpRelease ] cons
+  [ drop never ]
+  bracket
+  [ drop [ unit ] Effect ] fork perform
+  dup cancel perform drop
+  cancel perform drop
+  read
+] ?
+
+"bracket release runs before reply" < < "release" "reply" > > [
+  <> new
+  1n of
+  over [ nip "release" swap pushLog ] cons
+  [ 10n add of ]
+  bracket
+  over [ nip "reply" swap pushLog ] cons
+  fork perform drop
+  read
+] ?

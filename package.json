@@ -1,0 +1,53 @@
+{
+  "name": "@plylang/task",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist",
+    "foreign"
+  ],
+  "scripts": {
+    "build": "plylang build --exports",
+    "test": "plylang test && node test/host.mjs",
+    "doc": "plylang docs --out README.md"
+  },
+  "ply": {
+    "source": "src",
+    "foreign": "foreign",
+    "out": "dist",
+    "entry": "Task",
+    "language": 2
+  },
+  "dependencies": {
+    "@plylang/effect": "1.0.0",
+    "@plylang/either": "1.0.0",
+    "@plylang/maybe": "1.0.0",
+    "@plylang/prelude": "2.0.0",
+    "@plylang/refs": "1.0.0"
+  },
+  "devDependencies": {
+    "@plylang/plylang": "^2.0.6"
+  },
+  "exports": {
+    ".": {
+      "ply": "./dist/Task.d.ply",
+      "import": "./dist/Task.js"
+    },
+    "./Core": {
+      "ply": "./dist/Core.d.ply",
+      "import": "./dist/Core.js"
+    }
+  },
+  "description": "Cold cancellable asynchronous tasks (Task) for Ply",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/algosail/ply-task.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
