@@ -1,6 +1,6 @@
 {
   "name": "@plylang/task",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -23,11 +23,11 @@
     "language": 2
   },
   "dependencies": {
-    "@plylang/effect": "1.0.0",
-    "@plylang/either": "1.0.0",
-    "@plylang/maybe": "1.0.0",
-    "@plylang/prelude": "2.0.0",
-    "@plylang/refs": "1.0.0"
+    "@plylang/effect": "^1.1.0",
+    "@plylang/either": "^1.0.0",
+    "@plylang/maybe": "^1.0.0",
+    "@plylang/prelude": "^2.0.0",
+    "@plylang/refs": "^1.0.0"
   },
   "devDependencies": {
     "@plylang/plylang": "^2.0.6"
