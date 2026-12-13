@@ -6,7 +6,7 @@
 "@plylang/maybe" ( Maybe, Just, Nothing ) ~
 "@plylang/effect" ( Effect, perform ) ~
 "@plylang/refs" ( Ref, new, read, write ) ~
-"Core" ( Task, fork, cancel, never, makeTask, race ) ~
+"Core" ( Task, fork, cancel, never, makeTask, race, toPromise ) ~
 
 .Timer () *
 
@@ -60,4 +60,12 @@
   dup cancel perform drop
   cancel perform drop
   read
+] ?
+
+"sleep awaits asynchronously via toPromise" < 7n > [
+  5 sleep [ drop 7n ] map toPromise
+] ?
+
+"timeout expires asynchronously via toPromise" < Nothing > [
+  5 never timeout toPromise
 ] ?

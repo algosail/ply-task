@@ -21,7 +21,7 @@ Delivers Just on completion, or Nothing if the timer expires first.
 
 ### Re-exports
 
-- [Core](#plylangtaskcore): `Task`, `Cancel`, `Promise`, `fork`, `cancel`, `never`, `promise`, `thenRight`, `fromEffect`, `race`, `parallel`, `bracket`
+- [Core](#plylangtaskcore): `Task`, `Cancel`, `Promise`, `fork`, `cancel`, `never`, `promise`, `toPromise`, `thenRight`, `fromEffect`, `race`, `parallel`, `bracket`
 
 ---
 
@@ -76,6 +76,14 @@ Creates a cold Task from a starter callback returning a cancellation Effect.
 #### `.promise ( ( -- ( Promise a ) ) -- ( Task ( Either Str a ) ) ) ::`
 
 Wraps a lazy host Promise factory as a Task. Rejections arrive as Left.
+
+#### `.toPromise ( a. ( Task a ) -- ( Promise a ) ) ::`
+
+Starts a Task and returns a host JavaScript Promise that resolves with its value.
+
+```ply
+40n of [ 2n add ] map toPromise  ' => 42n
+```
 
 #### `.thenRight ( ( Task ( Either Str a ) ) ( a -- ( Task ( Either Str b ) ) ) -- ( Task ( Either Str b ) ) ) ::`
 

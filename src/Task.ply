@@ -2,7 +2,7 @@
 
 "Core" (
   Task, Cancel, Promise,
-  fork, cancel, never, promise, thenRight,
+  fork, cancel, never, promise, toPromise, thenRight,
   fromEffect, race, parallel, bracket
 ) @
 "Sleep" @

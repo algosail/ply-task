@@ -2,7 +2,7 @@
 
 (
   Task, Cancel, Promise,
-  fork, cancel, never, promise, thenRight, makeTask,
+  fork, cancel, never, promise, toPromise, thenRight, makeTask,
   fromEffect, race, parallel, bracket
 ) @
 
@@ -36,6 +36,7 @@
 
 .subscribe ( ( -- ( Promise a ) ) ( a -- ( Effect Unit ) ) ( Str -- ( Effect Unit ) ) -- Handle ) **
 .unsubscribe ( Handle -- ) **
+.makePromise ( a. ( ( Reply a ) -- Cancel ) -- ( Promise a ) ) **
 
 .noopCancel ( -- Cancel ) [ [ unit ] Effect Cancel ] ::
 
@@ -185,6 +186,14 @@
 .promise ( ( -- ( Promise a ) ) -- ( Task ( Either Str a ) ) ) [
   [ startPromise ] cons makeTask
 ] ::
+
+'' Starts a Task and returns a host JavaScript Promise that resolves with its value.
+.toPromise ( a. ( Task a ) -- ( Promise a ) ) [
+  [ swap start ] cons makePromise
+] ::
+"toPromise resolves Task" < 42n > [
+  40n of [ 2n add ] map toPromise
+] ??
 
 .routeRight ( ( Either Str a ) ( a -- ( Task ( Either Str b ) ) ) -- ( Task ( Either Str b ) ) ) [
   Left _ -> drop Left>> Left of,
