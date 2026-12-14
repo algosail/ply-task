@@ -1,58 +1,57 @@
 '' Timer-based delay (sleep) and deadline racing (timeout) for Task.
 
-( sleep, timeout ) @
+.use "@plylang/prelude" map of ;
+.use "@plylang/maybe" Maybe Just Nothing ;
+.use "@plylang/effect" Effect perform ;
+.use "@plylang/refs" Ref new read write ;
+.use "Core" Task fork cancel never makeTask race toPromise ;
 
-"@plylang/prelude" ( map, of ) ~
-"@plylang/maybe" ( Maybe, Just, Nothing ) ~
-"@plylang/effect" ( Effect, perform ) ~
-"@plylang/refs" ( Ref, new, read, write ) ~
-"Core" ( Task, fork, cancel, never, makeTask, race, toPromise ) ~
+.foreign Timer ;
 
-.Timer () *
+.foreign setTimer ( Num ( Unit -- ( Effect Unit ) ) -- Timer ) ;
 
-.setTimer ( Num ( Unit -- ( Effect Unit ) ) -- Timer ) **
-.clearTimer ( Timer -- ) **
+.foreign clearTimer ( Timer -- ) ;
 
-.cancelTimer ( Timer -- ( Effect Unit ) ) [ [ clearTimer unit ] cons Effect ] ::
+.def cancelTimer ( Timer -- ( Effect Unit ) ) [ clearTimer unit ] cons Effect ;
 
-.startTimer ( ( Unit -- ( Effect Unit ) ) Num -- ( Effect Unit ) ) [
+.def startTimer ( ( Unit -- ( Effect Unit ) ) Num -- ( Effect Unit ) )
   swap setTimer cancelTimer
-] ::
+;
 
 '' Delays delivery by the given number of milliseconds. Starts on fork.
-.sleep ( Num -- ( Task Unit ) ) [ [ startTimer ] cons makeTask ] ::
-"sleep cancel" < unit > [
+..def sleep ( Num -- ( Task Unit ) ) [ startTimer ] cons makeTask ;
+
+.example "sleep cancel" < unit >
   1000 sleep
   [ drop [ unit ] Effect ] fork perform
   dup cancel perform drop
   cancel perform
-] ??
+;
 
 '' Races a Task against a timer in milliseconds.
 '' Delivers Just on completion, or Nothing if the timer expires first.
-.timeout ( Num ( Task a ) -- ( Task ( Maybe a ) ) ) [
+..def timeout ( Num ( Task a ) -- ( Task ( Maybe a ) ) )
   [ Just ] map
   swap sleep [ drop Nothing ] map
   race
-] ::
+;
 
 ' --------------------------------------------------------------------------------------------------
-
-.recordMaybeInt ( ( Maybe Int ) ( Ref ( Maybe ( Maybe Int ) ) ) -- ( Effect Unit ) ) [
+.def recordMaybeInt ( ( Maybe Int ) ( Ref ( Maybe ( Maybe Int ) ) ) -- ( Effect Unit ) )
   swap Just
   [ write unit ] cons cons
   Effect
-] ::
+;
 
-"timeout immediate" < 42n Just Just > [
+.test "timeout immediate" < 42n Just Just >
   Nothing new
   1000 42n of timeout
   over [ recordMaybeInt ] cons
   fork perform drop
   read
-] ?
+;
 
-"timeout cancel" < Nothing > [
+.test "timeout cancel" < Nothing >
   Nothing new
   1000 never timeout
   over [ recordMaybeInt ] cons
@@ -60,12 +59,8 @@
   dup cancel perform drop
   cancel perform drop
   read
-] ?
+;
 
-"sleep awaits asynchronously via toPromise" < 7n > [
-  5 sleep [ drop 7n ] map toPromise
-] ?
+.test "sleep awaits asynchronously via toPromise" < 7n > 5 sleep [ drop 7n ] map toPromise ;
 
-"timeout expires asynchronously via toPromise" < Nothing > [
-  5 never timeout toPromise
-] ?
+.test "timeout expires asynchronously via toPromise" < Nothing > 5 never timeout toPromise ;

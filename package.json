@@ -1,6 +1,6 @@
 {
   "name": "@plylang/task",
-  "version": "1.1.0",
+  "version": "3.0.0",
   "description": "Cold cancellable asynchronous tasks (Task) for Ply",
   "license": "MIT",
   "repository": {
@@ -28,17 +28,17 @@
     "foreign": "foreign",
     "out": "dist",
     "entry": "Task",
-    "language": 2
+    "language": 3
   },
   "dependencies": {
-    "@plylang/effect": "^1.1.1",
-    "@plylang/either": "^1.0.1",
-    "@plylang/maybe": "^1.0.1",
-    "@plylang/prelude": "^2.1.0",
-    "@plylang/refs": "^1.0.1"
+    "@plylang/effect": "^3.0.0",
+    "@plylang/either": "^3.0.0",
+    "@plylang/maybe": "^3.0.0",
+    "@plylang/prelude": "^3.0.0",
+    "@plylang/refs": "^3.0.0"
   },
   "devDependencies": {
-    "@plylang/plylang": "^2.1.0"
+    "@plylang/plylang": "^3.0.0"
   },
   "exports": {
     ".": {
