@@ -173,14 +173,24 @@
 
 .example "toPromise resolves Task" < 42n > 40n of [ 2n add ] map toPromise ;
 
-.def routeRight ( ( Either Str a ) ( a -- ( Task ( Either Str b ) ) ) -- ( Task ( Either Str b ) ) )
+.def routeRight ( ( Either e a ) ( a -- ( Task ( Either e b ) ) ) -- ( Task ( Either e b ) ) )
   Left _ -> drop Left>> Left of,
   Right _ -> [ Right>> ] dip call
 ;
 
 '' Runs the next step only when the previous Task delivered Right.
-..def thenRight ( ( Task ( Either Str a ) ) ( a -- ( Task ( Either Str b ) ) ) -- ( Task ( Either Str b ) ) )
+..def thenRight ( ( Task ( Either e a ) ) ( a -- ( Task ( Either e b ) ) ) -- ( Task ( Either e b ) ) )
   [ routeRight ] cons chain
+;
+
+.def mapLeftEither ( ( Either e a ) ( e -- f ) -- ( Either f a ) )
+  Left _ -> [ Left>> ] dip call Left,
+  Right _ -> drop Right>> Right
+;
+
+'' Maps a function over the Left error value of a Task Either.
+..def mapLeftTask ( ( Task ( Either e a ) ) ( e -- f ) -- ( Task ( Either f a ) ) )
+  [ mapLeftEither ] cons map
 ;
 
 ' --------------------------------------------------------------------------------------------------
@@ -379,6 +389,109 @@
   [ drop <> of ]
   [ [ startParallel ] cons makeTask ]
   if
+;
+
+.data Par2Pair a b .p2a a .p2b b ;
+
+.data Par2State a b
+  | WaitingBoth
+  | GotLeft a
+  | GotRight b
+  | Par2Done
+;
+
+.data Par2Run a b c
+  .p2State (Ref (Par2State a b))
+  .p2SlotA (Ref CancelSlot)
+  .p2SlotB (Ref CancelSlot)
+  .p2Combine (a b -- c)
+  .p2Reply (Reply c)
+;
+
+.def takePar2Left ( ( Par2State a b ) a -- ( Par2State a b ) ( Maybe ( Par2Pair a b ) ) )
+  WaitingBoth _ -> nip GotLeft Nothing,
+  GotRight _ -> [ GotRight>> ] dip swap Par2Pair Just Par2Done swap,
+  _ _ -> drop2 Par2Done Nothing
+;
+
+.def takePar2Right ( ( Par2State a b ) b -- ( Par2State a b ) ( Maybe ( Par2Pair a b ) ) )
+  WaitingBoth _ -> nip GotRight Nothing,
+  GotLeft _ -> [ GotLeft>> ] dip Par2Pair Just Par2Done swap,
+  _ _ -> drop2 Par2Done Nothing
+;
+
+.def deliverPar2 ( ( Maybe ( Par2Pair a b ) ) ( Par2Run a b c ) -- Unit )
+  Just _ ->
+    [ Just>> Par2Pair>> ] dip
+    dup [ p2Combine>> call ] dip
+    p2Reply>> call perform,
+  Nothing _ -> drop2 unit
+;
+
+.def onPar2Left ( a ( Par2Run a b c ) -- Unit )
+  dup [ p2State>> swap [ takePar2Left ] cons modifyWith ] dip
+  deliverPar2
+;
+
+.def onPar2Right ( b ( Par2Run a b c ) -- Unit )
+  dup [ p2State>> swap [ takePar2Right ] cons modifyWith ] dip
+  deliverPar2
+;
+
+.def par2LeftReply ( a ( Par2Run a b c ) -- ( Effect Unit ) ) [ onPar2Left ] cons cons Effect ;
+
+.def par2RightReply ( b ( Par2Run a b c ) -- ( Effect Unit ) ) [ onPar2Right ] cons cons Effect ;
+
+.def forkPar2Left ( ( Par2Run a b c ) ( Task a ) -- ( Par2Run a b c ) )
+  over [ par2LeftReply ] cons
+  fork perform
+  over p2SlotA>> swap setSlot
+;
+
+.def forkPar2Right ( ( Par2Run a b c ) ( Task b ) -- ( Par2Run a b c ) )
+  over [ par2RightReply ] cons
+  fork perform
+  over p2SlotB>> swap setSlot
+;
+
+.def cancelPar2 ( ( Par2Run a b c ) -- Unit )
+  dup p2State>> Par2Done write
+  dup p2SlotA>> killSlot
+  p2SlotB>> killSlot
+  unit
+;
+
+.def startPar2 ( ( Reply c ) ( Task a ) ( Task b ) ( a b -- c ) -- ( Effect Unit ) )
+  [ rot [ WaitingBoth new newSlot newSlot ] dip ] dip
+  swap Par2Run
+  rot forkPar2Left
+  swap forkPar2Right
+  [ cancelPar2 ] cons Effect
+;
+
+'' Forks two heterogeneous Tasks concurrently and combines their results with the quotation.
+..def par2 ( ( Task a ) ( Task b ) ( a b -- c ) -- ( Task c ) )
+  [ startPar2 ] cons cons cons makeTask
+;
+
+.def callPar3 ( ( Par2Pair a b ) c ( a b c -- d ) -- d )
+  [ [ Par2Pair>> ] dip ] dip call
+;
+
+'' Forks three heterogeneous Tasks concurrently and combines their results with the quotation.
+..def par3 ( ( Task a ) ( Task b ) ( Task c ) ( a b c -- d ) -- ( Task d ) )
+  [ [ [ Par2Pair ] par2 ] dip ] dip
+  [ callPar3 ] cons par2
+;
+
+.def callPar4 ( ( Par2Pair a b ) ( Par2Pair c d ) ( a b c d -- r ) -- r )
+  [ [ Par2Pair>> ] dip Par2Pair>> ] dip call
+;
+
+'' Forks four heterogeneous Tasks concurrently and combines their results with the quotation.
+..def par4 ( ( Task a ) ( Task b ) ( Task c ) ( Task d ) ( a b c d -- r ) -- ( Task r ) )
+  [ [ [ Par2Pair ] par2 ] dip2 [ Par2Pair ] par2 ] dip
+  [ callPar4 ] cons par2
 ;
 
 .data BracketPhase a | Acquiring | Using a | Finished ;
@@ -773,5 +886,37 @@
   bracket
   over [ nip "reply" swap pushLog ] cons
   fork perform drop
+  read
+;
+
+.def recordAny ( a ( Ref ( Maybe a ) ) -- ( Effect Unit ) )
+  [ swap Just write unit ] cons cons Effect
+;
+
+.test "thenRight polymorphic over non-Str Left" < 404n Left Just >
+  Nothing new
+  404n Left of [ 1n add Right of ] thenRight
+  over [ recordAny ] cons fork perform drop
+  read
+;
+
+.test "par2 combines two sync tasks" < 30n Just >
+  Nothing new
+  10n of 20n of [ add ] par2
+  over [ recordAny ] cons fork perform drop
+  read
+;
+
+.test "par3 combines three sync tasks" < 60n Just >
+  Nothing new
+  10n of 20n of 30n of [ add add ] par3
+  over [ recordAny ] cons fork perform drop
+  read
+;
+
+.test "par4 combines four sync tasks" < 100n Just >
+  Nothing new
+  10n of 20n of 30n of 40n of [ add add add ] par4
+  over [ recordAny ] cons fork perform drop
   read
 ;

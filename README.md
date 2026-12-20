@@ -21,7 +21,7 @@ Delivers Just on completion, or Nothing if the timer expires first.
 
 ### Re-exports
 
-- [Core](#plylangtaskcore): `Task`, `Cancel`, `Promise`, `fork`, `cancel`, `never`, `promise`, `toPromise`, `thenRight`, `fromEffect`, `race`, `parallel`, `bracket`
+- [Core](#plylangtaskcore): `Task`, `Cancel`, `Promise`, `fork`, `cancel`, `never`, `promise`, `toPromise`, `thenRight`, `mapLeftTask`, `fromEffect`, `race`, `parallel`, `par2`, `par3`, `par4`, `bracket`
 
 ---
 
@@ -85,9 +85,13 @@ Starts a Task and returns a host JavaScript Promise that resolves with its value
 40n of [ 2n add ] map toPromise  ' => 42n
 ```
 
-#### `.def thenRight ( ( Task ( Either Str a ) ) ( a -- ( Task ( Either Str b ) ) ) -- ( Task ( Either Str b ) ) ) ;`
+#### `.def thenRight ( ( Task ( Either e a ) ) ( a -- ( Task ( Either e b ) ) ) -- ( Task ( Either e b ) ) ) ;`
 
 Runs the next step only when the previous Task delivered Right.
+
+#### `.def mapLeftTask ( ( Task ( Either e a ) ) ( e -- f ) -- ( Task ( Either f a ) ) ) ;`
+
+Maps a function over the Left error value of a Task Either.
 
 #### `.def fromEffect ( ( Effect a ) -- ( Task a ) ) ;`
 
@@ -100,6 +104,18 @@ Forks both Tasks concurrently; delivers the first result and cancels the other.
 #### `.def parallel ( ( Array ( Task a ) ) -- ( Task ( Array a ) ) ) ;`
 
 Forks all Tasks concurrently and delivers their results in original index order.
+
+#### `.def par2 ( ( Task a ) ( Task b ) ( a b -- c ) -- ( Task c ) ) ;`
+
+Forks two heterogeneous Tasks concurrently and combines their results with the quotation.
+
+#### `.def par3 ( ( Task a ) ( Task b ) ( Task c ) ( a b c -- d ) -- ( Task d ) ) ;`
+
+Forks three heterogeneous Tasks concurrently and combines their results with the quotation.
+
+#### `.def par4 ( ( Task a ) ( Task b ) ( Task c ) ( Task d ) ( a b c d -- r ) -- ( Task r ) ) ;`
+
+Forks four heterogeneous Tasks concurrently and combines their results with the quotation.
 
 #### `.def bracket ( ( Task a ) ( a -- ( Effect Unit ) ) ( a -- ( Task b ) ) -- ( Task b ) ) ;`
 

@@ -7,6 +7,9 @@ import {
   fromEffect,
   never,
   parallel,
+  par2,
+  par3,
+  par4,
   promise,
   race,
   sleep as taskSleep,
@@ -579,4 +582,60 @@ function delayedTask(ms, value, hooks = {}) {
   ]);
   await wait(80);
   assert.deepEqual(out, []);
+}
+
+{
+  // par2/par3/par4 run concurrently and preserve argument order regardless of completion order.
+  const t0 = Date.now();
+  const out = [];
+  perform(
+    fork(
+      par3(
+        delayedTask(35, "a"),
+        delayedTask(10, 2),
+        delayedTask(20, true),
+        (a, b, c) => `${a}:${b}:${c}`,
+      ),
+      sink(out),
+    ),
+  );
+  await wait(55);
+  assert.deepEqual(out, ["a:2:true"]);
+  assert.ok(Date.now() - t0 < 85, "par3 should run concurrently, not sequentially");
+}
+
+{
+  // Cancelling par2 cancels both running tasks and suppresses delivery.
+  const cancelled = [];
+  const t = par2(
+    delayedTask(60, "x", { onCancel: () => cancelled.push("a") }),
+    delayedTask(60, "y", { onCancel: () => cancelled.push("b") }),
+    (a, b) => a + b,
+  );
+  const out = [];
+  const h = perform(fork(t, sink(out)));
+  await wait(15);
+  perform(cancel(h));
+  assert.deepEqual(cancelled, ["a", "b"]);
+  await wait(70);
+  assert.deepEqual(out, []);
+}
+
+{
+  // par4 runs all four concurrently and combines results in order.
+  const out = [];
+  perform(
+    fork(
+      par4(
+        delayedTask(25, 1),
+        delayedTask(10, 2),
+        delayedTask(20, 3),
+        delayedTask(5, 4),
+        (a, b, c, d) => `${a}-${b}-${c}-${d}`,
+      ),
+      sink(out),
+    ),
+  );
+  await wait(50);
+  assert.deepEqual(out, ["1-2-3-4"]);
 }

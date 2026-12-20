@@ -1,7 +1,7 @@
 '' Cold, cancellable asynchronous tasks.
 
 ..use "Core"
-  Task Cancel Promise fork cancel never promise toPromise thenRight fromEffect race parallel
-  bracket
+  Task Cancel Promise fork cancel never promise toPromise thenRight mapLeftTask fromEffect race
+  parallel par2 par3 par4 bracket
 ;
 ..use "Sleep" * ;
